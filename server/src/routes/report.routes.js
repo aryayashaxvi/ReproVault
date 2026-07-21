@@ -1,0 +1,1 @@
+import {Router} from 'express';import * as c from '../controllers/report.controller.js';import {protect} from '../middleware/auth.middleware.js';const r=Router();r.use(protect);r.get('/bugs/:bugId/reports',c.list);r.get('/bugs/:bugId/reports/latest',c.latest);r.get('/:reportId',c.get);export default r;

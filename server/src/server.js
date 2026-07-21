@@ -1,0 +1,2 @@
+import app from './app.js';import {connectDb} from './config/db.js';import {env,validateAiConfig} from './config/env.js';
+async function start(){try{validateAiConfig();console.log(`AI: ${env.VISION_PROVIDER}/${env.VISION_MODEL}, ${env.ANALYSIS_PROVIDER}/${env.ANALYSIS_MODEL}, ${env.REVIEW_PROVIDER}/${env.REVIEW_MODEL}`);await connectDb();const server=app.listen(env.PORT,()=>console.log(`API on :${env.PORT}`));process.on('SIGTERM',()=>server.close(()=>process.exit(0)))}catch(e){console.error(`Startup error: ${e.message}`);process.exit(1)}}start();

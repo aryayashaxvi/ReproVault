@@ -1,0 +1,1 @@
+import {uploadAuth,imagekitPublicKey} from '../services/imagekit.service.js'; export const auth=(req,res)=>{const p=uploadAuth();res.json({success:true,data:{token:p.token,signature:p.signature,expire:p.expire,publicKey:imagekitPublicKey}})};

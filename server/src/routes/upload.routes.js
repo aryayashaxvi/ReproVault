@@ -1,0 +1,1 @@
+import {Router} from 'express';import {auth} from '../controllers/upload.controller.js';import {protect} from '../middleware/auth.middleware.js';const r=Router();r.get('/auth',protect,auth);export default r;

@@ -1,0 +1,2 @@
+import {HumanMessage} from '@langchain/core/messages'; import {parseJson} from './reportSchema.js';
+export async function invokeJson(model,prompt){let response=await model.invoke([new HumanMessage(prompt)]); try{return parseJson(response.content)}catch{response=await model.invoke([new HumanMessage(`${prompt}\nYour prior response was invalid. Return only valid JSON.`)]);return parseJson(response.content)}}
