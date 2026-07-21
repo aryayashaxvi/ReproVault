@@ -15,6 +15,10 @@ export default defineConfig({
       "/api": {
         target: "http://127.0.0.1:5000",
         changeOrigin: true,
+
+        // Allow Vite to wait up to five minutes for Express.
+        timeout: 300000,
+        proxyTimeout: 300000,
       },
     },
 

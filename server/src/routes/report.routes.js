@@ -1,1 +1,22 @@
-import {Router} from 'express';import * as c from '../controllers/report.controller.js';import {protect} from '../middleware/auth.middleware.js';const r=Router();r.use(protect);r.get('/bugs/:bugId/reports',c.list);r.get('/bugs/:bugId/reports/latest',c.latest);r.get('/:reportId',c.get);export default r;
+import { Router } from "express";
+
+import { protect } from "../middleware/auth.middleware.js";
+
+import {
+  list,
+  latest,
+  get,
+  destroy,
+} from "../controllers/report.controller.js";
+
+const router = Router();
+
+router.use(protect);
+
+router.get("/bugs/:bugId/reports", list);
+router.get("/bugs/:bugId/reports/latest", latest);
+
+router.get("/reports/:reportId", get);
+router.delete("/reports/:reportId", destroy);
+
+export default router;

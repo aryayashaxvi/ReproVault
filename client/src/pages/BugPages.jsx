@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import toast from "react-hot-toast";
+
 import api from "../api/axios";
+import ReportHistory from "../components/bugs/ReportHistory";
 
 const formFields = [
   {
@@ -263,7 +265,6 @@ export function BugDetails() {
 
       for (const selectedFile of selectedFiles) {
         const extension = getExtension(selectedFile.name);
-
         const formData = new FormData();
 
         formData.append("file", selectedFile);
@@ -303,7 +304,8 @@ export function BugDetails() {
           url: uploadedFile.url,
           thumbnailUrl: uploadedFile.thumbnailUrl || "",
           fileType: getEvidenceType(extension),
-          mimeType: selectedFile.type || `application/${extension}`,
+          mimeType:
+            selectedFile.type || `application/${extension}`,
           size: selectedFile.size,
         });
       }
@@ -366,6 +368,8 @@ export function BugDetails() {
       const report = response.data.data.report;
 
       toast.success("Analysis completed.");
+      await loadBug();
+
       navigate(`/reports/${report._id}`);
     } catch (error) {
       console.error("Analysis error:", error);
@@ -374,6 +378,8 @@ export function BugDetails() {
         error.response?.data?.message ||
           "Analysis could not be completed."
       );
+
+      await loadBug();
     } finally {
       setAnalysing(false);
     }
@@ -454,7 +460,9 @@ export function BugDetails() {
         >
           {analysing
             ? "Preparing evidence · analysing · reviewing..."
-            : "Run AI investigation"}
+            : bug.status === "completed"
+              ? "Generate new report version"
+              : "Run AI investigation"}
         </button>
       </div>
 
@@ -466,6 +474,7 @@ export function BugDetails() {
             <p className="text-xs font-semibold uppercase text-slate-400">
               Description
             </p>
+
             <p className="mt-1 whitespace-pre-wrap text-sm">
               {bug.description || "No description provided."}
             </p>
@@ -475,6 +484,7 @@ export function BugDetails() {
             <p className="text-xs font-semibold uppercase text-slate-400">
               Application version
             </p>
+
             <p className="mt-1 text-sm">
               {bug.applicationVersion || "Not specified"}
             </p>
@@ -484,6 +494,7 @@ export function BugDetails() {
             <p className="text-xs font-semibold uppercase text-slate-400">
               Expected behaviour
             </p>
+
             <p className="mt-1 whitespace-pre-wrap text-sm">
               {bug.expectedBehaviour || "Not specified"}
             </p>
@@ -493,6 +504,7 @@ export function BugDetails() {
             <p className="text-xs font-semibold uppercase text-slate-400">
               Actual behaviour
             </p>
+
             <p className="mt-1 whitespace-pre-wrap text-sm">
               {bug.actualBehaviour || "Not specified"}
             </p>
@@ -563,12 +575,17 @@ export function BugDetails() {
         </div>
       </section>
 
+      <ReportHistory
+        bugId={id}
+        refreshKey={bug.updatedAt}
+      />
+
       <section className="card mt-6 p-5">
         <h2 className="font-bold">Investigation actions</h2>
 
         <p className="mt-1 text-sm text-slate-500">
-          Deleting an investigation also deletes its associated reports and
-          attempts to remove stored ImageKit files.
+          Deleting an investigation also deletes its reports and attempts
+          to remove its ImageKit files.
         </p>
 
         <button
