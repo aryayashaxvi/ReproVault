@@ -1,3 +1,584 @@
-import {useEffect,useRef,useState} from 'react';import {Link,useNavigate,useParams} from 'react-router-dom';import toast from 'react-hot-toast';import api from '../api/axios';
-const fields=[['title','Title'],['description','Description'],['expectedBehaviour','Expected behaviour'],['actualBehaviour','Actual behaviour'],['applicationVersion','Application version'],['platform','Browser or platform']];export function CreateBug(){const[f,setF]=useState({environment:'Other'}),nav=useNavigate();const submit=async e=>{e.preventDefault();try{const r=await api.post('/bugs',f);nav(`/bugs/${r.data.data.bug._id}`)}catch(e){toast.error(e.response?.data?.message||'Could not create investigation')}};return <form onSubmit={submit} className="mx-auto max-w-2xl"><h1 className="text-2xl font-bold">New investigation</h1><div className="card mt-5 space-y-4 p-6">{fields.map(([k,l])=>k==='description'||k.includes('Behaviour')?<textarea key={k} className="input min-h-24" placeholder={l} value={f[k]||''} onChange={e=>setF({...f,[k]:e.target.value})}/>:<input key={k} required={k==='title'} className="input" placeholder={l} value={f[k]||''} onChange={e=>setF({...f,[k]:e.target.value})}/>)}<select className="input" value={f.environment} onChange={e=>setF({...f,environment:e.target.value})}>{['Development','Testing','Staging','Production','Other'].map(x=><option key={x}>{x}</option>)}</select><button className="btn btn-primary">Create and add evidence</button></div></form>}
-export function BugDetails(){const{id}=useParams(),[bug,setBug]=useState(),[uploading,setUploading]=useState(false),[analysing,setAnalysing]=useState(false),file=useRef(),nav=useNavigate();const load=()=>api.get(`/bugs/${id}`).then(r=>setBug(r.data.data.bug)).catch(()=>nav('/dashboard'));useEffect(load,[id]);const upload=async files=>{for(const f of files){if(!/^(image\/(png|jpeg|webp)|text\/plain|application\/json)$/.test(f.type)||f.size>10485760){toast.error(`${f.name} is unsupported or exceeds 10 MB`);return}}if((bug.evidence.length+files.length)>5)return toast.error('Maximum 5 files');setUploading(true);try{const a=(await api.get('/uploads/auth')).data.data;for(const f of files){const form=new FormData();form.append('file',f);form.append('fileName',`${Date.now()}-${f.name}`);form.append('token',a.token);form.append('signature',a.signature);form.append('expire',a.expire);form.append('publicKey',a.publicKey);form.append('folder',`/reprovault/${bug.user}/bugs/${id}/evidence`);const r=await fetch('https://upload.imagekit.io/api/v1/files/upload',{method:'POST',body:form});if(!r.ok)throw new Error('ImageKit upload failed');const m=await r.json(), type=f.type==='application/json'||f.name.endsWith('.json')?'json':f.type.startsWith('image/')?'image':'text';await api.post(`/bugs/${id}/evidence`,{fileId:m.fileId,name:f.name,url:m.url,thumbnailUrl:m.thumbnailUrl,fileType:type,mimeType:f.type,size:f.size})}load();toast.success('Evidence uploaded')}catch(e){toast.error(e.message||'Upload failed')}finally{setUploading(false)}};const analyse=async()=>{setAnalysing(true);try{const r=await api.post(`/bugs/${id}/analyze`);nav(`/reports/${r.data.data.report._id}`)}catch(e){toast.error(e.response?.data?.message||'Analysis failed')}finally{setAnalysing(false)}};if(!bug)return <p>Loading investigation…</p>;return <><Link className="text-sm text-primary" to="/dashboard">← Investigations</Link><div className="mt-3 flex flex-wrap justify-between gap-3"><div><h1 className="text-2xl font-bold">{bug.title}</h1><p className="text-slate-500">{bug.environment} · {bug.platform||'Platform not specified'}</p></div><button disabled={analysing||(!bug.description&&!bug.evidence.length)} onClick={analyse} className="btn btn-primary">{analysing?'Preparing evidence · analysing · reviewing…':'Run AI investigation'}</button></div><section className="card mt-6 p-5"><h2 className="font-bold">Evidence</h2><p className="mt-1 text-sm text-slate-500">PNG, JPG, WEBP, TXT, LOG or JSON · up to 5 files / 10 MB each</p><div onDrop={e=>{e.preventDefault();upload(e.dataTransfer.files)}} onDragOver={e=>e.preventDefault()} onClick={()=>file.current.click()} className="mt-4 cursor-pointer rounded-xl border-2 border-dashed border-indigo-200 p-8 text-center text-sm text-indigo-700">{uploading?'Uploading evidence…':'Drop files here or click to select'}</div><input ref={file} className="hidden" type="file" multiple accept=".png,.jpg,.jpeg,.webp,.txt,.log,.json" onChange={e=>upload(e.target.files)}/><div className="mt-3 space-y-2">{bug.evidence.map(x=><div key={x.fileId} className="flex justify-between rounded bg-slate-50 p-2 text-sm">{x.name}<button onClick={async()=>{await api.delete(`/bugs/${id}/evidence/${x.fileId}`);load()}} className="text-red-600">Remove</button></div>)}</div></section></>}
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import toast from "react-hot-toast";
+import api from "../api/axios";
+
+const formFields = [
+  {
+    name: "title",
+    label: "Title",
+    type: "input",
+    required: true,
+  },
+  {
+    name: "description",
+    label: "Bug description",
+    type: "textarea",
+  },
+  {
+    name: "expectedBehaviour",
+    label: "Expected behaviour",
+    type: "textarea",
+  },
+  {
+    name: "actualBehaviour",
+    label: "Actual behaviour",
+    type: "textarea",
+  },
+  {
+    name: "applicationVersion",
+    label: "Application version",
+    type: "input",
+  },
+  {
+    name: "platform",
+    label: "Browser or platform",
+    type: "input",
+  },
+];
+
+const allowedExtensions = [
+  "png",
+  "jpg",
+  "jpeg",
+  "webp",
+  "txt",
+  "log",
+  "json",
+];
+
+function getExtension(fileName) {
+  return fileName.split(".").pop().toLowerCase();
+}
+
+function getEvidenceType(extension) {
+  if (["png", "jpg", "jpeg", "webp"].includes(extension)) {
+    return "image";
+  }
+
+  if (extension === "json") {
+    return "json";
+  }
+
+  return "text";
+}
+
+export function CreateBug() {
+  const navigate = useNavigate();
+
+  const [form, setForm] = useState({
+    title: "",
+    description: "",
+    environment: "Other",
+    expectedBehaviour: "",
+    actualBehaviour: "",
+    applicationVersion: "",
+    platform: "",
+  });
+
+  const [submitting, setSubmitting] = useState(false);
+
+  function handleChange(event) {
+    const { name, value } = event.target;
+
+    setForm((previousForm) => ({
+      ...previousForm,
+      [name]: value,
+    }));
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+
+    if (!form.title.trim()) {
+      toast.error("Investigation title is required.");
+      return;
+    }
+
+    try {
+      setSubmitting(true);
+
+      const response = await api.post("/bugs", form);
+      const createdBug = response.data.data.bug;
+
+      toast.success("Investigation created.");
+      navigate(`/bugs/${createdBug._id}`);
+    } catch (error) {
+      console.error("Unable to create investigation:", error);
+
+      toast.error(
+        error.response?.data?.message ||
+          "Unable to create the investigation."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="mx-auto max-w-2xl">
+      <h1 className="text-2xl font-bold">New investigation</h1>
+
+      <p className="mt-1 text-slate-500">
+        Add the bug details first. You can upload evidence next.
+      </p>
+
+      <div className="card mt-5 space-y-4 p-6">
+        {formFields.map((field) => {
+          if (field.type === "textarea") {
+            return (
+              <div key={field.name}>
+                <label className="mb-1 block text-sm font-medium">
+                  {field.label}
+                </label>
+
+                <textarea
+                  className="input min-h-28"
+                  name={field.name}
+                  value={form[field.name]}
+                  onChange={handleChange}
+                  placeholder={field.label}
+                />
+              </div>
+            );
+          }
+
+          return (
+            <div key={field.name}>
+              <label className="mb-1 block text-sm font-medium">
+                {field.label}
+              </label>
+
+              <input
+                className="input"
+                name={field.name}
+                value={form[field.name]}
+                onChange={handleChange}
+                placeholder={field.label}
+                required={field.required}
+              />
+            </div>
+          );
+        })}
+
+        <div>
+          <label className="mb-1 block text-sm font-medium">
+            Environment
+          </label>
+
+          <select
+            className="input"
+            name="environment"
+            value={form.environment}
+            onChange={handleChange}
+          >
+            <option value="Development">Development</option>
+            <option value="Testing">Testing</option>
+            <option value="Staging">Staging</option>
+            <option value="Production">Production</option>
+            <option value="Other">Other</option>
+          </select>
+        </div>
+
+        <button
+          type="submit"
+          disabled={submitting}
+          className="btn btn-primary"
+        >
+          {submitting ? "Creating..." : "Create and add evidence"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export function BugDetails() {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const fileInputRef = useRef(null);
+
+  const [bug, setBug] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [uploading, setUploading] = useState(false);
+  const [analysing, setAnalysing] = useState(false);
+  const [deletingBug, setDeletingBug] = useState(false);
+
+  const loadBug = useCallback(async () => {
+    try {
+      setLoading(true);
+
+      const response = await api.get(`/bugs/${id}`);
+      setBug(response.data.data.bug);
+    } catch (error) {
+      console.error("Unable to load investigation:", error);
+
+      toast.error(
+        error.response?.data?.message ||
+          "Unable to load this investigation."
+      );
+
+      navigate("/dashboard", { replace: true });
+    } finally {
+      setLoading(false);
+    }
+  }, [id, navigate]);
+
+  useEffect(() => {
+    loadBug();
+  }, [loadBug]);
+
+  async function uploadFiles(files) {
+    const selectedFiles = Array.from(files);
+
+    if (selectedFiles.length === 0) {
+      return;
+    }
+
+    for (const selectedFile of selectedFiles) {
+      const extension = getExtension(selectedFile.name);
+
+      if (!allowedExtensions.includes(extension)) {
+        toast.error(
+          `${selectedFile.name} is not a supported file type.`
+        );
+        return;
+      }
+
+      if (selectedFile.size > 10 * 1024 * 1024) {
+        toast.error(`${selectedFile.name} exceeds the 10 MB limit.`);
+        return;
+      }
+    }
+
+    if (bug.evidence.length + selectedFiles.length > 5) {
+      toast.error("A maximum of 5 evidence files is allowed.");
+      return;
+    }
+
+    try {
+      setUploading(true);
+
+      const authResponse = await api.get("/uploads/auth");
+      const auth = authResponse.data.data;
+
+      for (const selectedFile of selectedFiles) {
+        const extension = getExtension(selectedFile.name);
+
+        const formData = new FormData();
+
+        formData.append("file", selectedFile);
+        formData.append(
+          "fileName",
+          `${Date.now()}-${selectedFile.name}`
+        );
+        formData.append("token", auth.token);
+        formData.append("signature", auth.signature);
+        formData.append("expire", auth.expire);
+        formData.append("publicKey", auth.publicKey);
+
+        formData.append(
+          "folder",
+          `/reprovault/${bug.user}/bugs/${id}/evidence`
+        );
+
+        const imageKitResponse = await fetch(
+          "https://upload.imagekit.io/api/v1/files/upload",
+          {
+            method: "POST",
+            body: formData,
+          }
+        );
+
+        if (!imageKitResponse.ok) {
+          throw new Error(
+            `ImageKit upload failed for ${selectedFile.name}.`
+          );
+        }
+
+        const uploadedFile = await imageKitResponse.json();
+
+        await api.post(`/bugs/${id}/evidence`, {
+          fileId: uploadedFile.fileId,
+          name: selectedFile.name,
+          url: uploadedFile.url,
+          thumbnailUrl: uploadedFile.thumbnailUrl || "",
+          fileType: getEvidenceType(extension),
+          mimeType: selectedFile.type || `application/${extension}`,
+          size: selectedFile.size,
+        });
+      }
+
+      toast.success("Evidence uploaded successfully.");
+      await loadBug();
+    } catch (error) {
+      console.error("Evidence upload error:", error);
+
+      toast.error(
+        error.response?.data?.message ||
+          error.message ||
+          "Evidence upload failed."
+      );
+    } finally {
+      setUploading(false);
+
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+    }
+  }
+
+  async function handleDeleteEvidence(fileId) {
+    const shouldDelete = window.confirm(
+      "Remove this evidence file from the investigation?"
+    );
+
+    if (!shouldDelete) {
+      return;
+    }
+
+    try {
+      await api.delete(
+        `/bugs/${id}/evidence/${encodeURIComponent(fileId)}`
+      );
+
+      toast.success("Evidence removed.");
+      await loadBug();
+    } catch (error) {
+      console.error("Evidence deletion error:", error);
+
+      toast.error(
+        error.response?.data?.message ||
+          "Unable to remove this evidence file."
+      );
+    }
+  }
+
+  async function handleAnalyse() {
+    if (!bug.description && bug.evidence.length === 0) {
+      toast.error("Add a description or at least one evidence file first.");
+      return;
+    }
+
+    try {
+      setAnalysing(true);
+
+      const response = await api.post(`/bugs/${id}/analyze`);
+      const report = response.data.data.report;
+
+      toast.success("Analysis completed.");
+      navigate(`/reports/${report._id}`);
+    } catch (error) {
+      console.error("Analysis error:", error);
+
+      toast.error(
+        error.response?.data?.message ||
+          "Analysis could not be completed."
+      );
+    } finally {
+      setAnalysing(false);
+    }
+  }
+
+  async function handleDeleteBug() {
+    const shouldDelete = window.confirm(
+      "Delete this investigation, all evidence, and all report versions? This cannot be undone."
+    );
+
+    if (!shouldDelete) {
+      return;
+    }
+
+    try {
+      setDeletingBug(true);
+
+      const response = await api.delete(`/bugs/${id}`);
+      const warning = response.data.data?.warning;
+
+      if (warning) {
+        toast.error(warning);
+      } else {
+        toast.success("Investigation deleted.");
+      }
+
+      navigate("/dashboard");
+    } catch (error) {
+      console.error("Investigation deletion error:", error);
+
+      toast.error(
+        error.response?.data?.message ||
+          "Unable to delete this investigation."
+      );
+    } finally {
+      setDeletingBug(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="card p-8 text-center text-slate-500">
+        Loading investigation...
+      </div>
+    );
+  }
+
+  if (!bug) {
+    return null;
+  }
+
+  return (
+    <>
+      <Link className="text-sm text-primary" to="/dashboard">
+        ← Back to investigations
+      </Link>
+
+      <div className="mt-3 flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold">{bug.title}</h1>
+
+          <p className="mt-1 text-slate-500">
+            {bug.environment} · {bug.platform || "Platform not specified"}
+          </p>
+
+          <span className="badge mt-3 bg-indigo-50 text-indigo-700">
+            {bug.status}
+          </span>
+        </div>
+
+        <button
+          className="btn btn-primary"
+          disabled={
+            analysing ||
+            (!bug.description && bug.evidence.length === 0)
+          }
+          onClick={handleAnalyse}
+        >
+          {analysing
+            ? "Preparing evidence · analysing · reviewing..."
+            : "Run AI investigation"}
+        </button>
+      </div>
+
+      <section className="card mt-6 p-5">
+        <h2 className="font-bold">Bug information</h2>
+
+        <div className="mt-4 grid gap-4 md:grid-cols-2">
+          <div>
+            <p className="text-xs font-semibold uppercase text-slate-400">
+              Description
+            </p>
+            <p className="mt-1 whitespace-pre-wrap text-sm">
+              {bug.description || "No description provided."}
+            </p>
+          </div>
+
+          <div>
+            <p className="text-xs font-semibold uppercase text-slate-400">
+              Application version
+            </p>
+            <p className="mt-1 text-sm">
+              {bug.applicationVersion || "Not specified"}
+            </p>
+          </div>
+
+          <div>
+            <p className="text-xs font-semibold uppercase text-slate-400">
+              Expected behaviour
+            </p>
+            <p className="mt-1 whitespace-pre-wrap text-sm">
+              {bug.expectedBehaviour || "Not specified"}
+            </p>
+          </div>
+
+          <div>
+            <p className="text-xs font-semibold uppercase text-slate-400">
+              Actual behaviour
+            </p>
+            <p className="mt-1 whitespace-pre-wrap text-sm">
+              {bug.actualBehaviour || "Not specified"}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section className="card mt-6 p-5">
+        <h2 className="font-bold">Evidence</h2>
+
+        <p className="mt-1 text-sm text-slate-500">
+          PNG, JPG, JPEG, WEBP, TXT, LOG, or JSON. Maximum 5 files,
+          10 MB each.
+        </p>
+
+        <div
+          className="mt-4 cursor-pointer rounded-xl border-2 border-dashed border-indigo-200 p-8 text-center text-sm text-indigo-700"
+          onClick={() => fileInputRef.current?.click()}
+          onDragOver={(event) => event.preventDefault()}
+          onDrop={(event) => {
+            event.preventDefault();
+            uploadFiles(event.dataTransfer.files);
+          }}
+        >
+          {uploading
+            ? "Uploading evidence..."
+            : "Drop evidence files here or click to select files"}
+        </div>
+
+        <input
+          ref={fileInputRef}
+          className="hidden"
+          type="file"
+          multiple
+          accept=".png,.jpg,.jpeg,.webp,.txt,.log,.json"
+          onChange={(event) => uploadFiles(event.target.files)}
+        />
+
+        <div className="mt-4 space-y-2">
+          {bug.evidence.length === 0 && (
+            <p className="text-sm text-slate-500">
+              No evidence uploaded yet.
+            </p>
+          )}
+
+          {bug.evidence.map((evidence) => (
+            <div
+              key={evidence.fileId}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 p-3 text-sm"
+            >
+              <div>
+                <p className="font-medium">{evidence.name}</p>
+
+                <p className="mt-1 text-xs text-slate-500">
+                  {evidence.fileType} ·{" "}
+                  {(evidence.size / 1024).toFixed(1)} KB
+                </p>
+              </div>
+
+              <button
+                className="text-sm font-medium text-red-600"
+                onClick={() => handleDeleteEvidence(evidence.fileId)}
+              >
+                Remove
+              </button>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="card mt-6 p-5">
+        <h2 className="font-bold">Investigation actions</h2>
+
+        <p className="mt-1 text-sm text-slate-500">
+          Deleting an investigation also deletes its associated reports and
+          attempts to remove stored ImageKit files.
+        </p>
+
+        <button
+          className="btn mt-4 bg-red-600 text-white"
+          disabled={deletingBug}
+          onClick={handleDeleteBug}
+        >
+          {deletingBug ? "Deleting..." : "Delete investigation"}
+        </button>
+      </section>
+    </>
+  );
+}
